@@ -1,0 +1,161 @@
+name: Update profile activity
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 5 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: profile-activity
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Generate activity SVG
+        env:
+          PROFILE_STATS_TOKEN: ${{ secrets.PROFILE_STATS_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import json
+          from datetime import date, datetime, timedelta, timezone
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+
+          now = datetime.now(timezone.utc)
+          today = now.date()
+          start = date(today.year, 1, 1)
+          recent_start = today - timedelta(days=29)
+          query_start = min(start, recent_start)
+          token = os.environ.get('PROFILE_STATS_TOKEN')
+          if not token:
+              raise SystemExit('Missing PROFILE_STATS_TOKEN secret.')
+
+          query = '''query($from: DateTime!, $to: DateTime!) {
+            viewer {
+              login
+              contributionsCollection(from: $from, to: $to) {
+                contributionCalendar {
+                  weeks { contributionDays { date contributionCount } }
+                }
+              }
+            }
+          }'''
+          request = Request(
+              'https://api.github.com/graphql',
+              data=json.dumps({'query': query, 'variables': {
+                  'from': query_start.isoformat() + 'T00:00:00Z',
+                  'to': now.isoformat(),
+              }}).encode(),
+              headers={
+                  'Authorization': 'Bearer ' + token,
+                  'Content-Type': 'application/json',
+                  'User-Agent': 'profile-activity',
+              },
+          )
+          with urlopen(request, timeout=30) as response:
+              payload = json.load(response)
+          if payload.get('errors'):
+              raise SystemExit('GitHub GraphQL request failed. Check token permissions.')
+          viewer = payload['data']['viewer']
+          if viewer['login'].lower() != os.environ['GITHUB_REPOSITORY_OWNER'].lower():
+              raise SystemExit('Token belongs to a different account.')
+
+          days = {
+              date.fromisoformat(day['date']): day['contributionCount']
+              for week in viewer['contributionsCollection']['contributionCalendar']['weeks']
+              for day in week['contributionDays']
+          }
+          expected = [query_start + timedelta(days=i)
+                      for i in range((today-query_start).days+1)]
+          if any(d not in days for d in expected):
+              raise SystemExit('Incomplete calendar returned; existing SVG left unchanged.')
+
+          year_days = {d: days[d] for d in expected if d >= start}
+          total = sum(year_days.values())
+          active = sum(n > 0 for n in year_days.values())
+          recent = sum(days[d] for d in expected if d >= recent_start)
+          monthly = [sum(n for d, n in year_days.items() if d.month == m)
+                     for m in range(1, 13)]
+          peak = max(year_days.values(), default=0)
+          peak_month = max(monthly, default=0)
+          palette = ['#24313D', '#315569', '#3F778F', '#52A0B7', '#78D0E0']
+          months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split()
+
+          svg = ['<svg xmlns="http://www.w3.org/2000/svg" width="900" height="370" viewBox="0 0 900 370" role="img" aria-labelledby="title desc">',
+                 f'<title id="title">Development activity {today.year}</title>',
+                 f'<desc id="desc">{total} contributions this year, {active} active days, {recent} contributions in the last 30 days. Daily calendar and monthly totals.</desc>',
+                 '<rect x="1" y="1" width="898" height="368" rx="8" fill="#101720" stroke="#314150"/>',
+                 '<path d="M24 25 H78" stroke="#5FB8D2" stroke-width="3"/>']
+
+          def text(x, y, value, size=12, color='#93AABD', weight=400, anchor='start'):
+              svg.append(f'<text x="{x}" y="{y}" fill="{color}" font-size="{size}" font-weight="{weight}" text-anchor="{anchor}" font-family="Arial, sans-serif">{value}</text>')
+
+          text(90, 30, f'DEVELOPMENT ACTIVITY / {today.year}', 12, '#5FB8D2', 700)
+          text(875, 30, 'GITHUB', 11, '#93AABD', 400, 'end')
+          for x, value, label in [(24, total, 'Contributions this year'),
+                                  (318, active, 'Active days this year'),
+                                  (612, recent, 'Contributions / last 30 days')]:
+              text(x, 78, f'{value:,}', 35, '#E8E6E1', 700)
+              text(x, 99, label, 13)
+          svg.append('<path d="M24 113 H876" stroke="#314150"/>')
+
+          # A fixed calendar grid, Sunday through Saturday.
+          origin = start - timedelta(days=(start.weekday()+1)%7)
+          def position(d):
+              offset = (d-origin).days
+              return 45 + (offset//7)*15, 142 + (offset%7)*13
+          for m in range(1, 13):
+              x, _ = position(date(today.year, m, 1))
+              text(x, 133, months[m-1], 10)
+          for label, row in [('M', 1), ('W', 3), ('F', 5)]:
+              text(25, 151+row*13, label, 10)
+          end = date(today.year, 12, 31)
+          for i in range((end-start).days+1):
+              d = start + timedelta(days=i)
+              x, y = position(d)
+              if d > today:
+                  svg.append(f'<rect x="{x}" y="{y}" width="11" height="10" rx="2" fill="none" stroke="#26323E"/>')
+                  continue
+              n = year_days[d]
+              level = 0 if n == 0 else min(4, 1 + (n*3)//max(1,peak))
+              svg.append(f'<rect x="{x}" y="{y}" width="11" height="10" rx="2" fill="{palette[level]}"><title>{d.isoformat()}: {n} contributions</title></rect>')
+          text(45, 244, 'Less', 10)
+          for i, color in enumerate(palette):
+              svg.append(f'<rect x="{75+i*14}" y="235" width="11" height="10" rx="2" fill="{color}"/>')
+          text(151, 244, 'More', 10)
+          text(875, 244, 'Daily contribution counts', 10, '#93AABD', 400, 'end')
+
+          # Monthly totals. Future months have no data.
+          svg.append('<path d="M24 259 H876 M45 322 H855" stroke="#314150"/>')
+          for i, n in enumerate(monthly):
+              x = 48 + i*69
+              if i+1 <= today.month:
+                  h = 40*n/max(1,peak_month)
+                  color = '#5FB8D2' if i+1 == today.month else '#3F778F'
+                  svg.append(f'<rect x="{x}" y="{322-h:.2f}" width="44" height="{h:.2f}" rx="2" fill="{color}"/>')
+                  text(x+22, 317-h, f'{n:,}', 11, '#E8E6E1', 600, 'middle')
+              text(x+22, 337, months[i], 11, '#93AABD', 400, 'middle')
+          text(24, 357, 'Monthly contributions', 10)
+          text(876, 357, 'Source: GitHub contribution calendar / UTC', 10, '#93AABD', 400, 'end')
+          svg.append('</svg>')
+          target = Path('assets/activity.svg')
+          target.parent.mkdir(parents=True, exist_ok=True)
+          target.write_text('\n'.join(svg) + '\n', encoding='utf-8')
+          PY
+      - name: Publish SVG
+        run: |
+          git add assets/activity.svg
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Update profile activity'
+          git push
