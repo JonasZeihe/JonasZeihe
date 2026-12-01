@@ -21,11 +21,7 @@ Much of my current work takes place in private repositories. What you'll find he
 </p>
 
 <p align="center">
-  <img src="https://github-readme-activity-graph.ashutosh-dwivedi0710.workers.dev/graph?username=jonaszeihe&theme=github-compact&hide_border=true&color=93AABD&line=5FB8D2&point=FFB12A&area=true&area_color=5FB8D2&custom_title=The%20last%2031%20days" alt="GitHub activity over the last 31 days" width="100%" />
-</p>
-
-<p align="center">
-  <sub>Public activity and anonymized contributions where available.</sub>
+  <sub>GitHub development activity · Aggregated contribution data · Updated daily</sub>
 </p>
 
 ## The toolbox
