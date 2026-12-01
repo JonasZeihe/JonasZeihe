@@ -17,7 +17,7 @@ Much of my current work takes place in private repositories. What you'll find he
 <h2 align="center">Under the hood</h2>
 
 <p align="center">
-  <img src="https://streak-stats.demolab.com/?user=jonaszeihe&theme=dark&background=00000000&hide_border=true&ring=5FB8D2&fire=FFB12A&currStreakNum=E8E6E1&sideNums=E8E6E1&currStreakLabel=5FB8D2&sideLabels=93AABD&dates=93AABD&stroke=314150" alt="GitHub contribution statistics" width="720" />
+  <img src="./assets/activity.svg" alt="Development activity" width="100%" />
 </p>
 
 <p align="center">
